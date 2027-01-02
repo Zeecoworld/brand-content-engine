@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Schedule · Content Engine</title><link rel="stylesheet" href="/app.css"></head>
+<body><main>
+<div class="row"><div class="grow"><h1 id="h">Schedule</h1><p class="sub" id="sub">Loading…</p></div><button id="plan">Plan now</button></div>
+<div id="stats" class="row"></div>
+<div class="card" style="margin-top:16px" id="ctl"></div>
+<div id="days"></div>
+<dialog id="dlg"><div class="dlg" id="dlgBody"></div></dialog>
+</main>
+<script type="module">
+import { $, esc, api, getBrand, chrome, toast, BRANDS } from "/app.js";
+chrome("queue");
+let data = null, conn = null, both = false;
+const PILL = { draft: ["Draft", "warn"], planned: ["Planned", ""], rendering: ["Rendering", "warn"], ready: ["Ready", "ok"], posting: ["Posting", "warn"], posted: ["Posted", "ok"], partial: ["Partly posted", "warn"], failed: ["Failed", "bad"], skipped: ["Skipped", ""] };
+const PLAT = (p, name) => { const s = p?.status; if (!s || s === "skipped") return ""; const c = s === "posted" ? "ok" : s === "failed" ? "bad" : s === "not_configured" ? "warn" : ""; return `<span class="chip ${c}" title="${esc(p.error || p.note || "")}">${name} ${s === "posted" ? "✓" : s === "failed" ? "✗" : s === "not_configured" ? "not connected" : s}</span>`; };
+const fmtT = (iso, tz) => new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+const fmtD = (iso, tz) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date(iso));
+const dayLabel = (d, today) => { const diff = Math.round((Date.parse(d) - Date.parse(today)) / 864e5); return (diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : diff === -1 ? "Yesterday" : "") + ` · ${new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short" })}`; };
+
+function controls() {
+  const b = getBrand(), s = data.settings[b], c = conn?.brands.find((x) => x.id === b);
+  const sel = (id, opts, cur) => `<select data-k="${id}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  $("#ctl").innerHTML = `<div class="row"><b>${BRANDS.find((x) => x.id === b).name}</b>
+    <span class="chip ${c?.facebook.configured ? "ok" : "bad"}">Facebook ${c?.facebook.configured ? "connected" : "not connected"}</span>
+    <span class="chip ${c?.instagram.configured ? "ok" : "bad"}">Instagram ${c?.instagram.configured ? "connected" : "not connected"}</span>
+    ${c?.missing?.length ? `<span class="sub" style="margin:0">Missing: ${c.missing.map(esc).join(", ")}</span>` : ""}
+    <span class="grow"></span><span class="chip ${conn?.gemini ? "ok" : "warn"}">AI ${conn?.gemini ? "on" : "off (using tips)"}</span><span class="chip ${conn?.stock ? "ok" : "warn"}">Stock photos ${conn?.stock ? "on" : "off"}</span></div>
+  <div class="ctrl">
+    <label>Automation${sel("auto", [[true, "On: plan and post"], [false, "Paused"]], s.auto)}</label>
+    <label>Posts per day${sel("postsPerDay", [[4, "4 posts"], [5, "5 posts"]], s.postsPerDay)}</label>
+    <label>Reels per day${sel("reelsPerDay", [[0, "None"], [1, "1 reel"], [2, "2 reels"]], s.reelsPerDay)}</label>
+    <label>Post to${sel("platforms", [["facebook,instagram", "Facebook + Instagram"], ["facebook", "Facebook only"], ["instagram", "Instagram only"]], s.platforms.join(","))}</label>
+    <label>Review first${sel("review", [[false, "No: post automatically"], [true, "Yes: approve drafts"]], s.review)}</label>
+  </div>`;
+}
+function itemHtml(i) {
+  const [lbl, cls] = PILL[i.status] || [i.status, ""], tz = data.timezone;
+  const imgs = (i.assets?.images || []).slice(0, 7).map((x) => `<img loading="lazy" src="${esc(x.url)}" alt="">`).join("");
+  const vid = i.assets?.cover?.url ? `<img loading="lazy" src="${esc(i.assets.cover.url)}" alt="">` : "";
+  const can = (...s) => s.includes(i.status);
+  return `<div class="card item" data-id="${esc(i.id)}">
+    <div class="time">${fmtT(i.scheduledAt, tz)}<small>${esc(i.window)}${i.caughtUp ? " · catch-up" : ""}</small></div>
+    <div><div class="ttl">${esc(i.title)}</div>
+      <div class="meta"><span class="chip acc">${i.format}${i.slides ? ` · ${i.slides}` : ""}</span><span class="chip ${cls}">${lbl}${i.status === "rendering" && i.stage ? ` · ${esc(i.stage)}` : ""}</span>${i.brand && both ? `<span class="chip">${esc(i.brand)}</span>` : ""}${i.idea ? `<span class="chip">${esc(i.idea.pillar)}</span>` : ""}${PLAT(i.platforms.facebook, "FB")}${PLAT(i.platforms.instagram, "IG")}</div>
+      ${i.error ? `<div class="err">${esc(i.error)}</div>` : ""}${i.idea?.why ? `<div class="sub" style="margin:6px 0 0;font-size:13px">Why: ${esc(i.idea.why)}</div>` : ""}
+      ${imgs || vid ? `<div class="thumbs">${imgs || vid}</div>` : ""}</div>
+    <div class="acts">
+      ${can("ready", "posted", "partial", "failed") && i.assets ? `<button data-a="preview">Preview</button>` : ""}
+      ${can("draft") ? `<button class="primary" data-a="approve">Approve</button>` : ""}
+      ${can("ready") ? `<button class="primary" data-a="post-now">Post now</button>` : ""}
+      ${can("failed", "partial") ? `<button class="primary" data-a="retry">Retry</button>` : ""}
+      ${can("planned", "ready", "failed", "draft", "partial") ? `<button data-a="regenerate">Regenerate</button>` : ""}
+      ${can("planned", "ready", "draft") ? `<button data-a="reschedule">Reschedule</button>` : ""}
+      ${can("planned", "ready", "draft", "failed", "partial") ? `<button data-a="skip" class="danger">Skip</button>` : ""}
+      ${!can("posting") ? `<button data-a="delete" class="danger">Delete</button>` : ""}
+    </div></div>`;
+}
+function render() {
+  const brand = getBrand(), items = data.items.filter((i) => (both || i.brand === brand) && !(i.status === "posted" && fmtD(i.scheduledAt, data.timezone) < data.today)); // earlier posted cards are hidden; records stay for analytics
+  const by = {}; for (const i of items) (by[fmtD(i.scheduledAt, data.timezone)] ||= []).push(i);
+  const days = Object.keys(by).sort();
+  $("#days").innerHTML = days.length ? days.map((d) => `<div class="day">${dayLabel(d, data.today)}</div>${by[d].sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt)).map(itemHtml).join("")}`).join("") : `<div class="empty">Nothing scheduled yet. The planner runs every 10 minutes, or press “Plan now”.</div>`;
+  const st = data.stats;
+  $("#stats").innerHTML = [["Posted", st.posted], ["Ready", st.ready], ["Rendering", st.rendering], ["Planned", st.planned], ["Drafts", st.draft], ["Needs attention", st.failed + st.partial]].map(([l, v]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("") + `<label class="chip" style="cursor:pointer"><input type="checkbox" id="both" ${both ? "checked" : ""}> show both pages</label>`;
+  $("#both").onchange = (e) => { both = e.target.checked; render(); };
+}
+function ranking() {
+  let el = $("#rank");
+  if (!el) { el = document.createElement("div"); el.id = "rank"; $("#days").after(el); }
+  const list = (title, rows) => `<p><b>${title}:</b> ${rows.map((x) => `${esc(x.name)} ${x.index}x (${x.posts})`).join(", ") || "no data"}</p>`;
+  el.innerHTML = Object.entries(data.analytics || {}).filter(([, r]) => r).map(([brand, r]) => `<h2>Performance: ${esc(brand)}</h2><p>${r.rows.length} posts measured. The mix changes after 30.</p>${list("Styles", r.styles)}${list("Topics", r.pillars)}${list("Time slots", r.windows)}<ol>${r.rows.slice(0, 5).map((p) => `<li>${esc(p.title)}: ${p.views} views, ${p.likes} likes, ${p.comments} comments</li>`).join("")}</ol>${r.errors.length ? `<p>Meta said: ${esc(r.errors[0])}</p>` : ""}${r.skipped?.length ? `<p>Stats not readable for: ${r.skipped.map(esc).join("; ")}. The post may have been deleted, or the token cannot read it.</p>` : ""}`).join("");
+}
+async function load() {
+  try {
+    [data, conn] = await Promise.all([api(`/api/queue?days=3`), api("/api/brands")]);
+    $("#h").textContent = "Schedule"; $("#sub").textContent = `Times shown in ${data.timezone}. Auto-refreshes every 20 seconds.`;
+    controls(); render(); ranking();
+  } catch (e) { $("#sub").textContent = e.message; }
+}
+$("#ctl").onchange = async (e) => {
+  const k = e.target.dataset.k; if (!k) return; let v = e.target.value; const body = { action: "settings", brand: getBrand() };
+  body[k] = k === "platforms" ? v.split(",") : (v === "true" ? true : v === "false" ? false : Number(v));
+  try { await api("/api/queue", body); toast("Saved"); load(); } catch (err) { toast(err.message); }
+};
+$("#plan").onclick = async () => { try { const r = await api("/api/queue", { action: "plan-now" }); toast(`Planned: ${r.created.length} new, ${r.dispatched.length} sent to render`); load(); } catch (e) { toast(e.message); } };
+$("#days").onclick = async (e) => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  const id = b.closest(".item").dataset.id, a = b.dataset.a, it = data.items.find((x) => x.id === id);
+  try {
+    if (a === "preview") { const x = it; $("#dlgBody").innerHTML = `<div class="row"><b>${esc(x.title)}</b><span class="grow"></span><button onclick="document.getElementById('dlg').close()">Close</button></div><div class="prev">${x.assets?.video ? `<video controls src="${esc(x.assets.video.url)}" poster="${esc(x.assets.cover?.url || "")}"></video>` : (x.assets?.images || []).map((m) => `<img src="${esc(m.url)}" alt="">`).join("")}</div><h2>Facebook caption</h2><pre>${esc(x.captions?.facebook || "")}</pre><h2>Instagram caption</h2><pre>${esc(x.captions?.instagram || "")}</pre>`; $("#dlg").showModal(); return; }
+    if (a === "reschedule") { const cur = new Date(it.scheduledAt).toISOString().slice(0, 16), v = prompt("New time (UTC, YYYY-MM-DDTHH:MM). Shown times are local; this field is UTC.", cur); if (!v) return; await api("/api/queue", { action: "reschedule", id, scheduledAt: new Date(v + "Z").toISOString() }); }
+    else if (a === "delete" && !confirm("Delete this item?")) return;
+    else if (a === "post-now" && !confirm("Post this now to the selected platforms?")) return;
+    else await api("/api/queue", { action: a, id });
+    toast("Done"); load();
+  } catch (err) { toast(err.message); }
+};
+window.addEventListener("brandchange", () => { controls(); render(); });
+load(); setInterval(load, 20000);
+</script></body></html>

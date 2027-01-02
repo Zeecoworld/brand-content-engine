@@ -1,0 +1,7 @@
+node_modules/
+worker/node_modules/
+worker/work/
+.env
+.netlify/
+*.log
+.DS_Store

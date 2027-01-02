@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ideas · Content Engine</title><link rel="stylesheet" href="/app.css"></head>
+<body><main>
+<div class="row"><div class="grow"><h1 id="h">Ideas</h1><p class="sub" id="sub">Loading…</p></div><button id="refresh" class="primary">Refresh from Google Trends</button></div>
+<div id="warn"></div>
+<h2>Google Trends insights</h2>
+<div class="cols" id="insights"></div>
+<div id="sources" class="row" style="margin-top:10px"></div>
+<h2>Content ideas</h2>
+<div class="row"><div class="tabs" id="tabs"></div><span class="grow"></span><span class="sub" id="auto" style="margin:0"></span></div>
+<div class="grid" id="grid"></div>
+</main>
+<script type="module">
+import { $, esc, api, getBrand, chrome, toast, ago } from "/app.js";
+chrome("ideas");
+let doc = null, tab = "new";
+const fmtChip = (f) => `<span class="chip acc">${{ image: "Image", carousel: "Carousel", reel: "Reel" }[f]}</span>`;
+
+function insights() {
+  const i = doc.insights || {}, col = (title, list, empty) => `<div class="card"><b>${title}</b>${list?.length ? list.map((s) => `<div class="sig"><div>${s.link ? `<a href="${esc(s.link)}" target="_blank" rel="noopener">${esc(s.query)}</a>` : esc(s.query)}<br><span>${esc(s.insight || "")}</span></div><div>${s.breakout ? '<span class="chip warn">breakout</span> ' : ""}<span class="chip">${s.spark}</span></div></div>`).join("") : `<p class="sub" style="margin:10px 0 0">${empty}</p>`}</div>`;
+  $("#insights").innerHTML = col("Rising searches", i.rising, "No rising searches found right now.") + col("Trending now (on-topic)", i.trendingNow, "Nothing on-topic is trending today.") + col("In the news", i.news, "No relevant news found.") + col("Top related searches", i.top, "No data yet.");
+  $("#sources").innerHTML = (doc.sources || []).map((s) => `<span class="chip ${s.ok ? "ok" : "bad"}" title="${esc(s.error || "")}">${esc(s.source)}${s.ok ? ` · ${s.count}` : " · unavailable"}</span>`).join("");
+}
+function render() {
+  const all = doc.ideas, list = all.filter((i) => i.status === tab).sort((a, b) => b.spark - a.spark);
+  $("#tabs").innerHTML = ["new", "used", "dismissed"].map((t) => `<button data-t="${t}" class="${t === tab ? "on" : ""}">${t[0].toUpperCase() + t.slice(1)} (${all.filter((i) => i.status === t).length})</button>`).join("");
+  $("#grid").innerHTML = list.length ? list.map((i) => `<div class="card idea" data-id="${esc(i.id)}">
+    <div class="row"><span class="chip">${esc(i.pillar)}</span>${fmtChip(i.format)}<span class="chip ${i.source === "trend" ? "warn" : ""}">${i.source === "trend" ? "trend" : "evergreen"}</span><span class="grow"></span><span class="chip">${i.spark}</span></div>
+    <h3>${esc(i.title)}</h3><div class="hook">“${esc(i.hook)}”</div>
+    <div class="bar"><i style="width:${i.spark}%"></i></div>
+    <div class="why"><b>Why now:</b> ${esc(i.insight?.why || "")}${i.insight?.signal && i.insight.signal !== "Evergreen topic" ? `<br><span style="color:var(--mute)">${esc(i.insight.signal)}</span>` : ""}</div>
+    ${i.points?.length > 1 ? `<ul class="pts">${i.points.slice(0, 5).map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : i.points?.[0] ? `<div class="pts" style="list-style:none">${esc(i.points[0])}</div>` : ""}
+    <div class="row" style="margin-top:auto">${i.status === "new" ? `<select data-f>${["image", "carousel", "reel"].filter((f) => f === "image" || (i.points || []).length >= 3).map((f) => `<option value="${f}" ${f === i.format ? "selected" : ""}>${f}</option>`).join("")}</select><button class="primary" data-a="add">Post next</button><button data-a="dismiss" class="danger">Dismiss</button>` : i.status === "dismissed" ? `<button data-a="restore">Restore</button>` : `<span class="sub" style="margin:0">Used ${ago(i.usedAt)}</span>`}</div></div>`).join("") : `<div class="empty">Nothing here.</div>`;
+}
+async function load() {
+  const brand = getBrand();
+  $("#sub").textContent = "Loading…";
+  try {
+    doc = await api(`/api/ideas?brand=${brand}`);
+    $("#h").textContent = `${doc.name} · Ideas`;
+    $("#sub").innerHTML = `Updated ${ago(doc.updatedAt)} · <span class="chip acc">${esc(doc.provider)}</span> · ${doc.counts.new} ready to use`;
+    $("#warn").innerHTML = doc.error ? `<div class="card note" style="margin-top:12px">${esc(doc.error)}</div>` : "";
+    insights(); render();
+  } catch (e) { $("#sub").textContent = e.message; }
+}
+$("#tabs").onclick = (e) => { const b = e.target.closest("button"); if (b) { tab = b.dataset.t; render(); } };
+$("#grid").onclick = async (e) => {
+  const b = e.target.closest("button[data-a]"); if (!b) return;
+  const card = b.closest(".idea"), id = card.dataset.id, brand = getBrand();
+  try {
+    if (b.dataset.a === "add") { await api("/api/queue", { action: "add-idea", brand, ideaId: id, format: card.querySelector("[data-f]").value }); toast("Scheduled! It will render and post soon. See the Schedule tab."); }
+    else await api("/api/ideas", { action: b.dataset.a, brand, id });
+    await load();
+  } catch (err) { toast(err.message); }
+};
+$("#refresh").onclick = async () => { try { const r = await api("/api/ideas", { action: "refresh", brand: getBrand() }); toast(r.message); setTimeout(load, 45000); } catch (e) { toast(e.message); } };
+window.addEventListener("brandchange", load);
+load();
+</script></body></html>

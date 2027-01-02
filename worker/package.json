@@ -1,0 +1,20 @@
+{
+  "name": "content-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "render": "node run.mjs"
+  },
+  "dependencies": {
+    "@fontsource/inter": "5.2.5",
+    "@fontsource/poppins": "5.2.5",
+    "@react-three/fiber": "8.17.10",
+    "@remotion/bundler": "4.0.504",
+    "@remotion/renderer": "4.0.504",
+    "@remotion/three": "4.0.504",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.504",
+    "three": "0.170.0"
+  }
+}
